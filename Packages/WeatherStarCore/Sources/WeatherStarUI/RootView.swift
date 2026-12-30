@@ -88,6 +88,9 @@ public struct RootView: View {
     /// Ensures the one-off controls reveal happens only on the first load.
     @State private var hasRevealedControlsOnce = false
     @State private var controlsHideTask: Task<Void, Never>?
+    #if os(tvOS)
+    @FocusState private var isRemoteReceiverFocused: Bool
+    #endif
 
     public init() {
         let settings = AppSettings.shared
@@ -162,41 +165,6 @@ public struct RootView: View {
 
     private var weatherScreen: some View {
         ZStack {
-            #if os(tvOS)
-            // The remote needs *something* focusable for Select and the d-pad to reach,
-            // but it must not be a full-screen view. tvOS draws its own focus treatment
-            // on whatever holds focus — a light rounded-rect wash with everything behind
-            // it blurred — and `.focusEffectDisabled()` does not suppress it for a plain
-            // Button. At full screen that treatment *was* the white overlay washing out
-            // the display.
-            //
-            // So: one point across, and placed under the opaque display rather than over
-            // it. It still receives every remote event while having nowhere to draw.
-            //
-            // The remote handlers hang off this button rather than off `WeatherStarView`
-            // because tvOS delivers them to the focused view and its ancestors, and the
-            // display is this button's *sibling* — handlers there would never fire. Its
-            // `if` also gives them exactly the right lifetime: `onMoveCommand` consumes
-            // the d-pad, and while the controls are up the focus engine needs the d-pad
-            // to move between them, so the handlers must disappear along with the button.
-            if !isShowingControls {
-                Button { bulletin != nil ? dismissBulletin() : showControls() } label: {
-                    Color.clear.frame(width: 1, height: 1)
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .frame(width: 1, height: 1)
-                .onMoveCommand { direction in
-                    switch direction {
-                    case .left: engine.previousDisplay()
-                    case .right: engine.nextDisplay()
-                    case .up, .down: showControls()
-                    default: break
-                    }
-                }
-            }
-            #endif
-
             if case .folded(let posture) = screenLayout {
                 foldedScreen(posture)
             } else {
@@ -210,6 +178,32 @@ public struct RootView: View {
                     onPower: togglePower
                 )
             }
+
+            #if os(tvOS)
+            // Only the bare picture needs a remote receiver. While a cabinet or menu
+            // supplies real buttons, the focus engine must own directional movement.
+            // Keep this tiny, unstyled target ABOVE the picture so it is not occluded
+            // and explicitly restore focus when the menu/settings disappear.
+            if !isShowingControls && !isShowingSettings && !screenLayout.hasBuiltInControls {
+                Button { bulletin != nil ? dismissBulletin() : showControls() } label: {
+                    Color.clear.frame(width: 1, height: 1)
+                }
+                .buttonStyle(RemoteReceiverButtonStyle())
+                .focusEffectDisabled()
+                .frame(width: 1, height: 1)
+                .focused($isRemoteReceiverFocused)
+                .accessibilityLabel("Show controls")
+                .onAppear { isRemoteReceiverFocused = true }
+                .onMoveCommand { direction in
+                    switch direction {
+                    case .left: engine.previousDisplay()
+                    case .right: engine.nextDisplay()
+                    case .up, .down: showControls()
+                    default: break
+                    }
+                }
+            }
+            #endif
 
             if isShowingControls {
                 ControlsOverlay(
@@ -237,6 +231,7 @@ public struct RootView: View {
             }
         }
         #if os(tvOS)
+        .defaultFocus($isRemoteReceiverFocused, true)
         // On the container, not on the focusable button: Play/Pause is not a
         // focus-navigation event, so it is safe to handle at every level and should keep
         // working while the controls are on screen.
@@ -610,6 +605,11 @@ public struct RootView: View {
                 applyMusicState()
             }
             wasPlayingBeforeBackground = false
+            #if os(tvOS)
+            if !isShowingSettings && !isShowingControls && !screenLayout.hasBuiltInControls {
+                isRemoteReceiverFocused = true
+            }
+            #endif
         case .inactive, .background:
             wasPlayingBeforeBackground = musicPlayer.isPlaying
             musicPlayer.pause()
@@ -864,7 +864,7 @@ public struct RootView: View {
 
 /// Transport controls shown over the display on demand.
 struct ControlsOverlay: View {
-    /// Focus is held by the first button rather than the container: applying
+    /// Focus is held by a button rather than the container: applying
     /// `.focused()` to this full-screen view made tvOS paint its focus highlight over
     /// the entire screen.
     @FocusState private var focusedControl: Control?
@@ -885,11 +885,8 @@ struct ControlsOverlay: View {
     let onSettings: () -> Void
     /// Switches the set off and on.
     ///
-    /// The cabinet has a power button of its own, but it is unreachable on Apple TV: the
-    /// focus engine never gets the d-pad, because `weatherScreen`'s one-point button
-    /// consumes it to move between displays. Putting power here — the surface that is
-    /// already focusable, and the only one the remote can reach — is what makes standby
-    /// work on a television at all.
+    /// The cabinet provides its own focusable power control. The bare picture uses
+    /// this menu instead, so standby remains reachable in either presentation.
     let onPower: () -> Void
     /// Opens the zoomable radar map. `nil` on Apple TV, which has none.
     var onRadarMap: (() -> Void)?
@@ -904,10 +901,13 @@ struct ControlsOverlay: View {
             HStack(spacing: 28) {
                 button("backward.end.fill", action: onPrevious)
                     .focused($focusedControl, equals: .previous)
+                    .accessibilityLabel("Previous display")
                 button(isPlaying ? "pause.fill" : "play.fill", action: onPlayPause)
                     .focused($focusedControl, equals: .playPause)
+                    .accessibilityLabel(isPlaying ? "Pause rotation" : "Play rotation")
                 button("forward.end.fill", action: onNext)
                     .focused($focusedControl, equals: .next)
+                    .accessibilityLabel("Next display")
                 if let onRadarMap {
                     button("map", action: onRadarMap)
                         .accessibilityLabel("Radar map")
@@ -917,14 +917,22 @@ struct ControlsOverlay: View {
 
                 button(isMusicPlaying ? "speaker.wave.2.fill" : "speaker.slash.fill", action: onToggleMusic)
                     .focused($focusedControl, equals: .music)
+                    .accessibilityLabel(isMusicPlaying ? "Mute music" : "Play music")
                 button("gearshape.fill", action: onSettings)
                     .focused($focusedControl, equals: .settings)
+                    .accessibilityLabel("Settings")
                 button(isPictureOn ? "power" : "power.circle", action: onPower)
                     .focused($focusedControl, equals: .power)
+                    .accessibilityLabel(isPictureOn ? "Turn the picture off" : "Turn the picture on")
             }
             #if os(tvOS)
-            // Land focus on Settings, since that is what the overlay mostly exists for.
+            // The incoming menu owns focus as soon as its buttons become eligible.
+            // A default focus preference also covers the first layout pass, when an
+            // onAppear assignment alone can run before tvOS has registered the buttons.
+            .focusSection()
+            .defaultFocus($focusedControl, .settings)
             .onAppear { focusedControl = .settings }
+            .onExitCommand(perform: onDismiss)
             // Moving between controls means the remote is in use; keep them visible.
             //
             // Only a move between two real controls counts. The initial assignment
@@ -955,13 +963,19 @@ struct ControlsOverlay: View {
         // `.plain` renders no focus indication at all, leaving the user unable to tell
         // which control the remote is on.
         #if os(tvOS)
-        Button(action: action) {
+        Button {
+            onInteraction()
+            action()
+        } label: {
             Image(systemName: systemName)
                 .font(.title3)
                 .frame(width: 54, height: 54)
         }
         #else
-        Button(action: action) {
+        Button {
+            onInteraction()
+            action()
+        } label: {
             Image(systemName: systemName)
                 .font(.title2)
                 .foregroundStyle(.white)
@@ -972,3 +986,11 @@ struct ControlsOverlay: View {
     }
 }
 
+#if os(tvOS)
+/// An input target with no system button decoration, even while it owns focus.
+private struct RemoteReceiverButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+#endif
