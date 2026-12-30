@@ -19,6 +19,8 @@ public struct VectorMap: Sendable {
         case borders = 2
         /// Open lines between states and provinces.
         case states = 3
+        /// US county boundaries, kept lighter than state lines.
+        case counties = 4
     }
 
     /// One ring or line, in degrees: `x` is longitude, `y` latitude.
@@ -31,9 +33,20 @@ public struct VectorMap: Sendable {
     public let layers: [Layer: [Path]]
 
     /// The map bundled with the app, decoded once.
-    public static let bundled: VectorMap? = WeatherStarResources.url("radarmap.bin", in: .maps)
-        .flatMap { try? Data(contentsOf: $0) }
-        .flatMap(decode)
+    public static let bundled: VectorMap? = {
+        func load(_ name: String) -> VectorMap? {
+            WeatherStarResources.url(name, in: .maps)
+                .flatMap { try? Data(contentsOf: $0) }
+                .flatMap(decode)
+        }
+        guard let base = load("radarmap.bin") else { return nil }
+        var layers = base.layers
+        // Keep the base map usable if an older installation lacks the optional overlay.
+        if let counties = load("counties.bin")?.layers[.counties] {
+            layers[.counties] = counties
+        }
+        return VectorMap(layers: layers)
+    }()
 
     private static let magic = Data("WSMAP\u{01}".utf8)
 
@@ -106,3 +119,4 @@ public struct VectorMap: Sendable {
         }
     }
 }
+

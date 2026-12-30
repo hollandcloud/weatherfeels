@@ -46,6 +46,7 @@ public final class WeatherStore {
     // Reachable from `deinit`, which cannot touch main actor state. `Task.cancel()`
     // is safe from any isolation and these are only written on the main actor.
     @ObservationIgnored nonisolated(unsafe) private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) private var observationRefreshTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var loadTask: Task<Void, Never>?
 
     public init(
@@ -60,6 +61,7 @@ public final class WeatherStore {
 
     deinit {
         refreshTask?.cancel()
+        observationRefreshTask?.cancel()
         loadTask?.cancel()
     }
 
@@ -85,6 +87,7 @@ public final class WeatherStore {
     /// Load everything for a location, replacing whatever was shown before.
     public func load(location: SavedLocation) {
         loadTask?.cancel()
+        cancelRefresh()
         loadTask = Task { await self.performLoad(location: location) }
     }
 
@@ -112,6 +115,7 @@ public final class WeatherStore {
             parameters = resolved
 
             await loadDisplays(resolved)
+            try Task.checkCancellation()
             scheduleRefresh()
         } catch is CancellationError {
             return
@@ -126,14 +130,12 @@ public final class WeatherStore {
 
     /// Load each display concurrently. A throwing loader marks only its own display
     /// as failed.
-    private func loadDisplays(_ parameters: WeatherParameters) async {
+    private func loadDisplays(_ parameters: WeatherParameters, includeObservations: Bool = true) async {
         // Almanac needs no network at all, so fill it first — the rotation can start
         // as soon as one display is ready.
         loadAlmanac(parameters)
 
-        let loaders: [(DisplayIdentifier, @Sendable @MainActor () async -> Void)] = [
-            (.currentWeather, { await self.loadCurrentConditions(parameters) }),
-            (.latestObservations, { await self.loadLatestObservations(parameters) }),
+        var loaders: [(DisplayIdentifier, @Sendable @MainActor () async -> Void)] = [
             (.localForecast, { await self.loadForecasts(parameters) }),
             (.hourly, { await self.loadHourly(parameters) }),
             (.regionalForecast, { await self.loadRegional(parameters) }),
@@ -143,6 +145,13 @@ public final class WeatherStore {
             (.radar, { await self.loadRadar(parameters) }),
             (.tides, { await self.loadTides(parameters) }),
         ]
+
+        if includeObservations {
+            loaders += [
+                (.currentWeather, { @MainActor @Sendable in await self.loadCurrentConditions(parameters) }),
+                (.latestObservations, { @MainActor @Sendable in await self.loadLatestObservations(parameters) }),
+            ]
+        }
 
         var completed = 0.0
         let total = Double(loaders.count)
@@ -161,14 +170,26 @@ public final class WeatherStore {
     }
 
     /// Refresh silently on the user's interval, keeping the old data if a fetch fails.
-    private func scheduleRefresh() {
-        refreshTask?.cancel()
+    public func scheduleRefresh() {
+        cancelRefresh()
+        guard parameters != nil else { return }
         let interval = settings.refreshInterval
         refreshTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(interval))
                 guard !Task.isCancelled, let self, let parameters = self.parameters else { return }
-                await self.loadDisplays(parameters)
+                await self.loadDisplays(parameters, includeObservations: false)
+            }
+        }
+        // A slow travel/regional fetch must not postpone the next observation poll.
+        observationRefreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let delay = ObservationRefresh.delay(after: Date(), interval: interval)
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard !Task.isCancelled, let self, let parameters = self.parameters else { return }
+                async let current: Void = self.loadCurrentConditions(parameters)
+                async let nearby: Void = self.loadLatestObservations(parameters)
+                _ = await (current, nearby)
             }
         }
     }
@@ -176,6 +197,8 @@ public final class WeatherStore {
     public func cancelRefresh() {
         refreshTask?.cancel()
         refreshTask = nil
+        observationRefreshTask?.cancel()
+        observationRefreshTask = nil
     }
 
     // MARK: - Current Conditions
@@ -186,11 +209,7 @@ public final class WeatherStore {
         // Walk outward through nearby stations until one returns usable data — the
         // nearest station often omits several elements.
         for station in parameters.stations.prefix(8) {
-            guard let collection = await client.tryGet(
-                ObservationCollection.self,
-                from: URL(string: station.id)!.appending(path: "observations"),
-                query: ["limit": "5"]
-            ) else { continue }
+            guard let collection = try? await client.observations(stationURL: station.id) else { continue }
 
             guard !collection.features.isEmpty else { continue }
 
@@ -201,6 +220,7 @@ public final class WeatherStore {
                   let description = merged.textDescription, !description.isEmpty
             else { continue }
 
+            guard !Task.isCancelled else { return }
             currentConditions = buildCurrentConditions(
                 merged,
                 station: station,
@@ -344,12 +364,10 @@ public final class WeatherStore {
         var rows: [ObservationRow] = []
         for station in candidates {
             guard rows.count < 7 else { break }
-            guard let collection = await client.tryGet(
-                ObservationCollection.self,
-                from: URL(string: station.id)!.appending(path: "observations"),
-                query: ["limit": "2"],
-                retries: 1
-            ), let latest = collection.features.first?.properties.augmentedWithMETAR() else {
+            guard let collection = try? await client.observations(stationURL: station.id, limit: 2, retries: 1),
+                  let latest = collection.features.sorted(by: {
+                      ($0.properties.timestamp ?? .distantPast) > ($1.properties.timestamp ?? .distantPast)
+                  }).first?.properties.augmentedWithMETAR() else {
                 continue
             }
             guard latest.temperature?.value != nil else { continue }
@@ -391,6 +409,7 @@ public final class WeatherStore {
             )
         }
 
+        guard !Task.isCancelled else { return }
         observations = rows
         if rows.isEmpty {
             engine.setStatus(.noData, for: .latestObservations)
@@ -766,16 +785,7 @@ public final class WeatherStore {
         let ranked = collection.features.sorted { $0.severityRank < $1.severityRank }
         queueBulletins(from: ranked)
 
-        hazards = ranked
-            .map { alert in
-                HazardItem(
-                    id: alert.id,
-                    event: alert.properties.event,
-                    detail: alert.properties.headline
-                        ?? alert.properties.areaDesc
-                        ?? ""
-                )
-            }
+        hazards = ranked.map(HazardItem.init(alert:))
 
         buildScroll(parameters)
 
@@ -916,7 +926,7 @@ public final class WeatherStore {
                 ads: tickerAds,
                 rotation: tickerAdRotation
             ),
-            hazardHeadline: hazards.first.map { "\($0.event.uppercased()) - \($0.detail)" }
+            hazardHeadline: hazards.first?.tickerText
         )
     }
 
@@ -1008,3 +1018,4 @@ public final class WeatherStore {
             .uppercased()
     }
 }
+

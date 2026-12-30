@@ -500,7 +500,7 @@ public struct WeatherStarView: View {
             }
 
         case .hazards:
-            HazardsDisplay(hazards: store.hazards)
+            HazardsDisplay(hazards: store.hazards, scrollOffset: offset)
 
         case .spcOutlook:
             SPCOutlookDisplay(data: store.spcOutlook)
@@ -526,6 +526,8 @@ public struct WeatherStarView: View {
         contentWidth: CGFloat
     ) -> CGFloat {
         switch display {
+        case .hazards:
+            HazardsDisplay.contentHeight(for: store.hazards, contentWidth: contentWidth)
         case .hourly:
             HourlyDisplay.contentHeight(rowCount: store.hourly.count)
         case .travel:
@@ -544,7 +546,7 @@ public struct WeatherStarView: View {
 
     /// Recompute scroll distance and dwell time for a scrolling display.
     private func updateScrollTiming(for display: DisplayIdentifier, metrics: StarMetrics) {
-        guard [.hourly, .travel, .localForecast].contains(display) else { return }
+        guard [.hourly, .travel, .localForecast, .hazards].contains(display) else { return }
 
         // Local Forecast is inset inside the blue panel; the tables span the canvas.
         let width = display.expandsToWideCanvas ? metrics.space.width : 640
@@ -553,7 +555,7 @@ public struct WeatherStarView: View {
 
         let viewport = display == .localForecast
             ? LocalForecastDisplay.viewport
-            : metrics.space.scrollHeight
+            : display == .hazards ? 367 : metrics.space.scrollHeight
 
         let (timing, scroll) = DisplayTiming.scrolling(
             contentHeight: height,
@@ -571,6 +573,7 @@ public struct WeatherStarView: View {
     /// How much content a scrolling display currently has, used as the task identity.
     private func scrollRowCount(for display: DisplayIdentifier) -> Int {
         switch display {
+        case .hazards: store.hazards.map(\.displayText).joined().hashValue
         case .hourly: store.hourly.count
         case .travel: store.travel.count
         case .localForecast: store.localForecast?.paragraphs.count ?? 0
@@ -578,3 +581,4 @@ public struct WeatherStarView: View {
         }
     }
 }
+

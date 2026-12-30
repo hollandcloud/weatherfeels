@@ -354,6 +354,17 @@ struct HazardsDisplay: View {
     @Environment(\.starContentWidth) private var contentWidth
 
     let hazards: [HazardItem]
+    var scrollOffset: CGFloat = 0
+
+    static func textWidth(for contentWidth: CGFloat) -> CGFloat { contentWidth - 160 }
+
+    static func contentHeight(for hazards: [HazardItem], contentWidth: CGFloat) -> CGFloat {
+        hazards.reduce(0) { height, hazard in
+            height + StarFont.regular.textHeight(
+                hazard.displayText, size: 32, width: textWidth(for: contentWidth), lineSpacing: 6
+            ) + Layout.itemSpacing
+        }
+    }
 
     private enum Layout {
         static let sideMargin: CGFloat = 80
@@ -365,7 +376,7 @@ struct HazardsDisplay: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(hazards) { hazard in
                 StarPlainText(
-                    "\(hazard.event.uppercased())\(hazard.detail.isEmpty ? "" : " - \(hazard.detail.uppercased())")",
+                    hazard.displayText,
                     font: .regular,
                     size: 32,
                     lineSpacing: 6
@@ -377,6 +388,11 @@ struct HazardsDisplay: View {
                 .designPadding(.bottom, Layout.itemSpacing)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .designOffset(y: -scrollOffset)
+        .designFrame(width: contentWidth - 2 * Layout.sideMargin, height: 367, alignment: .topLeading)
+        .clipped()
         .designOffset(x: Layout.sideMargin, y: Layout.top)
     }
 }
+

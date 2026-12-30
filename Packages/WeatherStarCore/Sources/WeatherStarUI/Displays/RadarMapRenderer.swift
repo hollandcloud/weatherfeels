@@ -20,6 +20,7 @@ enum RadarMapRenderer {
         static let lakes: CGFloat = 0.9
         static let borders: CGFloat = 1.6
         static let states: CGFloat = 0.8
+        static let counties: CGFloat = 0.45
     }
 
     /// The map for a window, `size` design points at `pixelsPerPoint`.
@@ -85,6 +86,11 @@ enum RadarMapRenderer {
         context.setFillColor(water)
         context.fillPath(using: .evenOdd)
 
+        context.setStrokeColor(CGColor(srgbRed: 0.25, green: 0.25, blue: 0.25, alpha: 1))
+        context.addPath(path(.counties, closed: false))
+        context.setLineWidth(Weight.counties * pixelsPerPoint)
+        context.strokePath()
+
         context.setStrokeColor(ink)
         for (layer, weight, closed) in [
             (VectorMap.Layer.states, Weight.states, false),
@@ -100,3 +106,4 @@ enum RadarMapRenderer {
         return context.makeImage()
     }
 }
+

@@ -131,6 +131,7 @@ public struct RootView: View {
             .environment(ads)
             .task { await start() }
             // Keep the engine's copy of the user's preferences current.
+            .onChange(of: settings.refreshMinutes) { store.scheduleRefresh() }
             .onChange(of: settings.speed) { engine.speedMultiplier = settings.speed.multiplier }
             .onChange(of: settings.enabledDisplayIDs) { syncEnabledDisplays() }
             .onChange(of: settings.units) { reloadForSettingsChange() }
@@ -970,3 +971,4 @@ struct ControlsOverlay: View {
         #endif
     }
 }
+

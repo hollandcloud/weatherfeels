@@ -93,7 +93,17 @@ The base map is drawn from [Natural Earth](https://www.naturalearthdata.com/) ve
 lakes, national and state borders) in the colours of the raster map it replaced, so it is
 sharp at any size. It uses the same coordinates as the frames, so the two layers register by
 construction. `Tools/MakeRadarMap.py` builds the 159 KB `radarmap.bin` from a pinned
-Natural Earth release. The towns around you are named, nearest first, without collisions.
+Natural Earth release. `Tools/MakeCountyMap.py` builds the separate 252 KB `counties.bin`
+from pinned US county reference polygons; both files are bundled for offline use. The radar
+names up to fourteen places, including smaller towns, with coverage in each direction and
+collision checks to keep their names readable.
+
+Observations bypass the local response cache and ask upstream caches to revalidate. They
+poll independently of slower displays on the selected interval, aligned one minute past
+wall-clock boundaries (including the top of the hour). NWS publication delays can still
+postpone a new report. Changing the refresh setting immediately reschedules polling.
+Hazards and the red ticker retain alert descriptions and instructions as well as headlines;
+long messages scroll through their complete text.
 
 `RadarMapTests` checks registration against the world rather than against our own
 arithmetic: inland Orlando must render as land, and the Gulf and Lake Okeechobee as water.
@@ -696,3 +706,4 @@ control deck, the top of Settings, or ⌘R on the Mac.
 
 MIT licensed. Not affiliated with, endorsed by, or connected to The Weather
 Channel or NOAA.
+

@@ -169,9 +169,9 @@ struct RadarLabel: Identifiable, Equatable {
 /// collide with one already placed, or with the timestamp and the legend along the bottom.
 enum RadarLabelLayout {
     static let fontSize: CGFloat = 20
-    static let maximum = 8
+    static let maximum = 14
     /// Nearer than this to the user's place, a town is the same place and is not named twice.
-    static let sameplaceKilometres: Double = 20
+    static let sameplaceKilometres: Double = 12
 
     /// A town that can be named.
     struct Town: Sendable {
@@ -180,22 +180,17 @@ enum RadarLabelLayout {
         let longitude: Double
     }
 
-    /// Every town the radar can name: the regional map's cities, and the observation
-    /// stations the station table marks as a town's principal one.
-    ///
-    /// The regional list alone is too sparse at this scale — around Tampa it names Orlando and
-    /// Daytona Beach and nothing between. Stations of priority 1 and 2 add Lakeland, Sarasota,
-    /// Melbourne and their like; lower priorities are airfields and districts ("Central
-    /// Colorado"), which read badly as place names.
+    /// Include smaller-town stations as well as regional cities. Station priority ranks
+    /// observation suitability, not whether a town is useful on a map: Burnet and Llano
+    /// are both priority 9. Deduplicate locally at placement time, so a distant namesake
+    /// cannot suppress a nearby town.
     static let towns: [Town] = {
-        var seen = Set<String>()
-        var towns: [Town] = []
-        for city in BundledData.regionalCities where seen.insert(city.city).inserted {
-            towns.append(Town(name: city.city, latitude: city.latitude, longitude: city.longitude))
+        var towns = BundledData.regionalCities.map {
+            Town(name: $0.city, latitude: $0.latitude, longitude: $0.longitude)
         }
         for station in BundledData.stations.values.sorted(by: { $0.id < $1.id })
-        where (station.priority ?? .max) <= 2 {
-            guard let name = station.city, seen.insert(name).inserted else { continue }
+        where (station.priority ?? .max) <= 10 {
+            guard let name = station.city, !name.isEmpty else { continue }
             towns.append(Town(name: name, latitude: station.lat, longitude: station.lon))
         }
         return towns
@@ -261,14 +256,33 @@ enum RadarLabelLayout {
                 ))
             }
             .filter { $0.1 > sameplaceKilometres }
-            .sorted { $0.1 < $1.1 }
+            .sorted {
+                if $0.1 != $1.1 { return $0.1 < $1.1 }
+                if $0.0.name != $1.0.name { return $0.0.name < $1.0.name }
+                return $0.0.longitude < $1.0.longitude
+            }
 
-        for (town, _) in nearestFirst where placed.count < maximum {
-            guard !placed.contains(where: { $0.name == town.name }),
+        func add(_ town: Town) -> Bool {
+            guard placed.count < maximum,
+                  !placed.contains(where: { $0.name == town.name }),
                   let candidate = label(town.name, latitude: town.latitude, longitude: town.longitude, isHome: false),
                   fits(candidate)
-            else { continue }
+            else { return false }
             placed.append(candidate)
+            return true
+        }
+
+        // Reserve a little coverage in every direction before filling remaining gaps.
+        // A cluster of nearby suburbs should not consume all the available labels.
+        for quadrant in 0..<4 {
+            for (town, _) in nearestFirst {
+                let direction = (town.latitude >= center.latitude ? 0 : 2)
+                    + (town.longitude >= center.longitude ? 0 : 1)
+                if direction == quadrant, add(town) { break }
+            }
+        }
+        for (town, _) in nearestFirst where placed.count < maximum {
+            _ = add(town)
         }
         return placed
     }
@@ -350,3 +364,4 @@ struct SPCOutlookDisplay: View {
         .designOffset(x: 84, y: 40)
     }
 }
+
