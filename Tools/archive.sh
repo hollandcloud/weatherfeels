@@ -199,6 +199,8 @@ for platform in "${PLATFORMS[@]}"; do
     echo "OK upload $platform"
   else
     echo "FAIL upload $platform (see $BUILD_DIR/$platform.log)"
+    # Surface Apple's validation/transport error in CI as well as the artifact.
+    tail -n 80 "$BUILD_DIR/$platform.log"
     status=1
   fi
 done
