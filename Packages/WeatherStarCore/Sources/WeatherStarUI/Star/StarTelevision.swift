@@ -298,6 +298,9 @@ public struct StarTelevision<Picture: View>: View {
     /// the cabinet exists to avoid. The lamp stays, so the set still says whether it is on.
     private let showsControls: Bool
     private let picture: Picture
+    #if os(tvOS)
+    @Namespace private var controlsFocusScope
+    #endif
 
     public init(
         geometry: TelevisionGeometry,
@@ -516,6 +519,9 @@ public struct StarTelevision<Picture: View>: View {
     private var buttons: some View {
         HStack(spacing: geometry.controlGap) {
             button("gearshape.fill", label: "Settings", action: controls.onSettings)
+                #if os(tvOS)
+                .prefersDefaultFocus(in: controlsFocusScope)
+                #endif
             button("backward.fill", label: "Previous display", action: controls.onPrevious)
             button("forward.fill", label: "Next display", action: controls.onNext)
             button(
@@ -530,6 +536,10 @@ public struct StarTelevision<Picture: View>: View {
                 action: controls.onPower
             )
         }
+        #if os(tvOS)
+        .focusScope(controlsFocusScope)
+        .focusSection()
+        #endif
     }
 
     private func button(
@@ -670,3 +680,4 @@ private struct StarBrandingPlate: View {
             .accessibilityHidden(true)
     }
 }
+
