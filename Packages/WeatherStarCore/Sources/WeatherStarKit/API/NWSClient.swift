@@ -46,8 +46,7 @@ public actor NWSClient {
     private let retryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(5)]
     private let requestTimeout: TimeInterval = 15
 
-    public init(userAgent: String? = nil) {
-        let configuration = URLSessionConfiguration.default
+    public init(userAgent: String? = nil, configuration: URLSessionConfiguration = .default) {
         configuration.timeoutIntervalForRequest = requestTimeout
         configuration.requestCachePolicy = .useProtocolCachePolicy
         configuration.urlCache = URLCache(
@@ -90,9 +89,10 @@ public actor NWSClient {
         from url: URL,
         query: [String: String] = [:],
         retries: Int = 3,
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
         stillWaiting: (@Sendable () -> Void)? = nil
     ) async throws -> T {
-        let data = try await getData(from: url, query: query, retries: retries, stillWaiting: stillWaiting)
+        let data = try await getData(from: url, query: query, retries: retries, cachePolicy: cachePolicy, stillWaiting: stillWaiting)
         do {
             return try decoder.decode(T.self, from: data)
         } catch {
@@ -105,6 +105,7 @@ public actor NWSClient {
         from url: URL,
         query: [String: String] = [:],
         retries: Int = 3,
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
         stillWaiting: (@Sendable () -> Void)? = nil
     ) async throws -> Data {
         var resolved = url
@@ -130,7 +131,11 @@ public actor NWSClient {
             try Task.checkCancellation()
 
             do {
-                let (data, response) = try await session.data(from: resolved)
+                var request = URLRequest(url: resolved, cachePolicy: cachePolicy)
+                if cachePolicy == .reloadIgnoringLocalCacheData {
+                    request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+                }
+                let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else { return data }
 
                 switch http.statusCode {
@@ -162,9 +167,10 @@ public actor NWSClient {
         from url: URL,
         query: [String: String] = [:],
         retries: Int = 3,
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
         stillWaiting: (@Sendable () -> Void)? = nil
     ) async -> T? {
-        try? await get(type, from: url, query: query, retries: retries, stillWaiting: stillWaiting)
+        try? await get(type, from: url, query: query, retries: retries, cachePolicy: cachePolicy, stillWaiting: stillWaiting)
     }
 
     // MARK: - Endpoints
@@ -192,6 +198,7 @@ public actor NWSClient {
     public func observations(
         stationURL: String,
         limit: Int = 5,
+        retries: Int = 3,
         stillWaiting: (@Sendable () -> Void)? = nil
     ) async throws -> ObservationCollection {
         guard let url = URL(string: stationURL)?.appending(path: "observations") else {
@@ -201,6 +208,8 @@ public actor NWSClient {
             ObservationCollection.self,
             from: url,
             query: ["limit": String(limit)],
+            retries: retries,
+            cachePolicy: .reloadIgnoringLocalCacheData,
             stillWaiting: stillWaiting
         )
     }
@@ -280,3 +289,4 @@ enum NWSDate {
             ?? fallback.date(from: raw)
     }
 }
+

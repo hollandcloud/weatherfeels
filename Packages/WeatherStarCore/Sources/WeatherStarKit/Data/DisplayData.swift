@@ -165,6 +165,32 @@ public struct HazardItem: Sendable, Identifiable {
     public var id: String
     public var event: String
     public var detail: String
+
+    public var displayText: String {
+        "\(event.uppercased())\(detail.isEmpty ? "" : " - \(detail.uppercased())")"
+    }
+
+    public var tickerText: String {
+        displayText.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    init(alert: AlertFeature) {
+        id = alert.id
+        event = alert.properties.event
+        let properties = alert.properties
+        let parts = [properties.headline, properties.description, properties.instruction]
+            .compactMap { $0?.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            .filter { !$0.isEmpty }
+        var seen = Set<String>()
+        detail = parts.filter { seen.insert($0).inserted }.joined(separator: "\n\n")
+        if detail.isEmpty { detail = properties.areaDesc ?? "" }
+    }
+
+    public init(id: String, event: String, detail: String) {
+        self.id = id
+        self.event = event
+        self.detail = detail
+    }
 }
 
 // MARK: - Scroll ticker
@@ -205,3 +231,4 @@ public struct RadarData: Sendable {
     public var frames: [RadarFrame]
     public var baseMap: CGImage?
 }
+

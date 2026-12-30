@@ -275,7 +275,7 @@ public struct ScrollTicker: View {
     /// time — no layout feedback loop and no per-frame measurement.
     @MainActor
     private func makeSegments() -> [Segment] {
-        let lines = content.hazardHeadline.map { [$0] } ?? content.lines
+        let lines = content.hazardHeadline.map { Self.hazardLines($0) } ?? content.lines
         guard !lines.isEmpty else { return [] }
 
         return lines.map { line in
@@ -288,6 +288,24 @@ public struct ScrollTicker: View {
                 duration: Self.holdDuration * 2 + travel
             )
         }
+    }
+
+    /// Full statements can be thousands of characters. Keep each rasterized strip
+    /// within a television's texture limits, preserving every word across turns.
+    static func hazardLines(_ text: String) -> [String] {
+        var lines: [String] = []
+        var line = ""
+        for word in text.split(whereSeparator: \.isWhitespace) {
+            let candidate = line.isEmpty ? String(word) : "\(line) \(word)"
+            if !line.isEmpty, StarFont.regular.textWidth(candidate, size: Self.textSize) > 1600 {
+                lines.append(line)
+                line = String(word)
+            } else {
+                line = candidate
+            }
+        }
+        if !line.isEmpty { lines.append(line) }
+        return lines
     }
 
     /// One line of ticker text, rasterised into a single layer so scrolling it is a
@@ -391,3 +409,4 @@ public struct ScrollTicker: View {
         }
     }
 }
+
